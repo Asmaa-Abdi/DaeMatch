@@ -30,4 +30,5 @@ urlpatterns = [
     path("skills/", SkillListView.as_view(), name="skills-list"),
     path("job-matches/", JobMatchesView.as_view(), name="job-matches"),
     path("developers/", DeveloperDirectoryView.as_view(), name="developer-directory"),
+    
 ]

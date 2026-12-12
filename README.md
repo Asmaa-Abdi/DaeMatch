@@ -89,3 +89,20 @@ The Django test runner uses an isolated test database; it does not use the appli
 3. Set Railway's `CORS_ALLOWED_ORIGINS` to the exact public Vercel origin, then redeploy the backend if you changed its Variables. Add any Vercel custom domain to that allowlist as well.
 
 External Railway/Vercel publication is not performed by this repository setup; it requires your provider accounts, Git connection, PostgreSQL service, domain and protected production variables. The landing-page pricing is not a payment integration.
+
+# DaeMatch Admin Dashboard — admin-only bundle
+
+This bundle contains only the new Admin Dashboard files and an integration patch for the existing DaeMatch project. It is not a standalone project and does not include the full DaeMatch application.
+
+## New files
+
+- `backend/apps/accounts/admin_api.py`
+- `backend/apps/accounts/admin_urls.py`
+- `backend/apps/accounts/management/commands/promote_admin.py`
+- `frontend/src/pages/AdminDashboardPage.tsx`
+
+## Integration
+
+Apply `admin-dashboard-integration.patch` from the root of the existing DaeMatch repository. The patch updates the existing route, API client, profile admin flag, permissions, navigation, types, styles, documentation, and focused tests.
+
+No credentials, `.env` files, database files, dependencies, or production data are included.

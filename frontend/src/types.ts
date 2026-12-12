@@ -26,6 +26,8 @@ export interface UserProfile {
   years_experience: number;
   is_open_to_work: boolean;
   skills: Skill[];
+  is_staff?: boolean;
+  is_superuser?: boolean;
 }
 
 export interface DeveloperCV {
@@ -148,3 +150,8 @@ export interface ResultsPage<T> {
   count: number;
   results: T[];
 }
+export type AdminUser = Record<string, any>;
+export type AdminJob = Record<string, any>;
+export type AdminApplication = Record<string, any>;
+export type AdminOverview = Record<string, any>;
+

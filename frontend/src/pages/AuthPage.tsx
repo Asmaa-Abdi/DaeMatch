@@ -29,7 +29,14 @@ export function AuthPage({ mode, role = 'developer' }: { mode: 'login' | 'regist
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (user) navigate(user.role === 'employer' ? '/employer' : '/dashboard', { replace: true });
+  if (!user) return;
+  const isAdmin =
+  Boolean((user as any).is_staff) ||
+  Boolean((user as any).is_superuser) ||
+
+  (user as any).role === 'admin';
+
+  if (user) navigate(isAdmin ? '/admin': user.role === 'employer' ? '/employer' : '/dashboard', { replace: true });
   }, [user, navigate]);
 
   if (user) return <LoadingScreen />;
@@ -49,7 +56,12 @@ export function AuthPage({ mode, role = 'developer' }: { mode: 'login' | 'regist
         navigate('/login?registered=1', { replace: true });
       } else {
         const account = await login(identifier.trim(), password);
-        navigate(account.role === 'employer' ? '/employer' : '/dashboard', { replace: true });
+        
+        const isAdmin =
+        Boolean((account as any).is_staff) ||
+        Boolean((account as any).is_superuser) ||
+        (account as any).role === 'admin';
+      navigate(isAdmin ? '/admin' : account.role === 'employer' ? '/employer' : '/dashboard', { replace: true });
       }
     } catch (caught) {
       const message = caught instanceof ApiError ? caught.message : 'Unable to connect right now. Please try again.';

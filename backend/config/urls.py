@@ -15,4 +15,5 @@ urlpatterns = [
     path("api/notifications/", include("apps.notifications.urls")),
     path("api/network/", include("apps.network.urls")),
     path("api/public/", include("apps.accounts.public_urls")),
+    path("api/admin/", include("apps.accounts.admin_urls")),
 ]

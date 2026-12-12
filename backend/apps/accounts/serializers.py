@@ -1,8 +1,11 @@
+from typing import TYPE_CHECKING, cast
 from django.contrib.auth import get_user_model, password_validation
 from django.utils.text import slugify
 from rest_framework import serializers
 
 from .models import DeveloperProfile, Skill
+if TYPE_CHECKING:
+    from .models import User as CustomUser
 
 User = get_user_model()
 
@@ -33,7 +36,9 @@ class RegisterSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
-        if attrs["role"] == User.Role.DEVELOPER:
+        user_model = cast("type[CustomUser]", User)
+
+        if attrs["role"] == user_model.Role.DEVELOPER:
             if not attrs.get("username", "").strip():
                 raise serializers.ValidationError({"username": "This field is required for developer accounts."})
             attrs.pop("company_name", None)
@@ -56,10 +61,12 @@ class RegisterSerializer(serializers.ModelSerializer):
         return attrs
 
     def create(self, validated_data):
-        user = User.objects.create_user(**validated_data)
-        if user.role == User.Role.DEVELOPER:
-            DeveloperProfile.objects.create(user=user)
-        return user
+         user_model = cast("type[CustomUser]", User)
+         user = cast("CustomUser", user_model.objects.create_user(**validated_data))
+         if user.role == user_model.Role.DEVELOPER:
+             DeveloperProfile.objects.create(user=user)
+         return user
+   
 
 
 class ProfileSerializer(serializers.Serializer):
@@ -68,6 +75,8 @@ class ProfileSerializer(serializers.Serializer):
     email = serializers.EmailField(read_only=True)
     role = serializers.CharField(read_only=True)
     location = serializers.CharField(required=False, allow_blank=True, max_length=120)
+    is_staff = serializers.BooleanField(read_only=True)
+    is_superuser = serializers.BooleanField(read_only=True)
     company_name = serializers.CharField(required=False, allow_blank=True, max_length=160)
     company_website = serializers.URLField(required=False, allow_blank=True, max_length=250)
     bio = serializers.CharField(required=False, allow_blank=True, max_length=1200)
@@ -83,6 +92,8 @@ class ProfileSerializer(serializers.Serializer):
             "email": instance.email,
             "role": instance.role,
             "location": instance.location,
+            "is_staff": bool(instance.is_staff),
+            "is_superuser": bool(instance.is_superuser),
             "company_name": instance.company_name,
             "company_website": instance.company_website,
             "bio": "",
@@ -105,24 +116,26 @@ class ProfileSerializer(serializers.Serializer):
         return result
 
     def update(self, instance, validated_data):
+        user_model = cast("type[CustomUser]", User)
+        user = cast("CustomUser", instance)
         user_updates = []
         for field in ("location", "company_name", "company_website"):
             if field not in validated_data:
                 continue
             value = validated_data.pop(field)
-            if field == "location" or instance.role == User.Role.EMPLOYER:
-                setattr(instance, field, value.strip())
+            if field == "location" or user.role == user_model.Role.EMPLOYER:
+                setattr(user, field, value.strip())
                 user_updates.append(field)
         if user_updates:
-            instance.save(update_fields=user_updates)
-        if instance.role == User.Role.DEVELOPER:
-            profile, _ = DeveloperProfile.objects.get_or_create(user=instance)
+            user.save(update_fields=user_updates)
+        if user.role == user_model.Role.DEVELOPER:
+            profile, _ = DeveloperProfile.objects.get_or_create(user=user)
             for field in ("bio", "github_url", "linkedin_url", "years_experience", "is_open_to_work"):
                 if field in validated_data:
                     setattr(profile, field, validated_data[field])
             profile.save()
-            instance._state.fields_cache["developer_profile"] = profile
-        return instance
+            user.refresh_from_db(fields=["location", "company_name", "company_website"])
+        return user
 
 
 class DeveloperSummarySerializer(serializers.ModelSerializer):

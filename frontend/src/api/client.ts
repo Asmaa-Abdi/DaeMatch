@@ -233,4 +233,51 @@ export const api = {
   connections: () => list<Connection>('/network/connections/'),
   connect: (receiverId: number) => request<Connection>('/network/connections/', json('POST', { receiver_id: receiverId })),
   acceptConnection: (id: number) => request<Connection>(`/network/connections/${id}/accept/`, json('POST', {})),
+
+
+   // Admin Dashboard API
+  adminOverview: (period = '30') =>
+    request<any>(`/admin/overview/?period=${period}`),
+
+  adminAnalytics: (period = '30') =>
+    request<any>(`/admin/analytics/?period=${period}`),
+
+  adminUsers: (params: {
+    search?: string;
+    role?: string;
+    status?: string;
+    page?: number;
+    page_size?: number;
+  } = {}) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== '') {
+        query.set(key, String(value));
+      }
+    }
+    return request<any>(`/admin/users/${query.size ? `?${query}` : ''}`);
+  },
+
+  adminUserStatus: (userId: number, action: 'suspend' | 'reactivate') =>
+    request<any>(`/admin/users/${userId}/${action}/`, json('POST', {})),
+
+  adminJobs: (search?: string) => {
+    const query = new URLSearchParams();
+    if (search) query.set('search', search);
+    return request<any>(`/admin/jobs/${query.size ? `?${query}` : ''}`);
+  },
+
+  adminDeleteJob: (jobId: number) =>
+    request<any>(`/admin/jobs/${jobId}/`, { method: 'DELETE' }),
+
+  adminApplications: (params: {
+    search?: string;
+    status?: string;
+  } = {}) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value) query.set(key, value);
+    }
+    return request<any>(`/admin/applications/${query.size ? `?${query}` : ''}`);
+  },
 };
