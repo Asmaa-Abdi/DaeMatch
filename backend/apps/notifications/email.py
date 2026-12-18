@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import logging
 from threading import Timer
+from typing import Any, cast
 
 from django.conf import settings
 from django.core.mail import send_mail
@@ -25,22 +26,29 @@ class PermanentDeliveryError(Exception):
 
 def _email_content(notification: Notification) -> tuple[str, str]:
     frontend_url = settings.FRONTEND_URL.rstrip("/")
+    notif = cast(Any, notification)
 
     if notification.event_type == Notification.EventType.JOB_MATCH_HIGH:
-        if notification.job_id is None or notification.match_score is None:
+        if notif.job_id is None or notification.match_score is None:
             raise PermanentDeliveryError("High-match notification is missing its job or score.")
-        job = notification.job
+        job = cast(Any, notification.job)
+        if job is None:
+            raise PermanentDeliveryError("High-match notification is missing its job.")
         score = f"{notification.match_score:.1f}%"
         subject = f"Strong AI match: {job.title} ({score})"
         message = (
             f"Your skills are a {score} match for {job.title}.\n\n"
             "Review the job and the skills behind your score in DAEMatch:\n"
-            f"{frontend_url}/matches?job={job.id}"
+            f"{frontend_url}/matches?job={job.pk}"
         )
         return subject, message
 
-    application = notification.application
-    job = application.job
+    application = cast(Any, notification.application)
+    if application is None:
+        raise PermanentDeliveryError("Notification is missing its application.")
+    job = cast(Any, application.job)
+    if job is None:
+        raise PermanentDeliveryError("Application notification is missing its job.")
     employer = job.employer.company_name or job.employer.get_full_name() or job.employer.username
     if notification.event_type == Notification.EventType.APPLICATION_RECEIVED:
         subject = f"New application: {job.title}"
@@ -54,7 +62,7 @@ def _email_content(notification: Notification) -> tuple[str, str]:
         message = (
             f"Good news: {employer} accepted your application for {job.title}.\n\n"
             "You can now message the employer in DAEMatch:\n"
-            f"{frontend_url}/messages?application={application.id}"
+            f"{frontend_url}/messages?application={application.pk}"
         )
     else:
         subject = f"Application update: {job.title}"
@@ -70,7 +78,7 @@ def _claim_delivery(delivery_id: int) -> tuple[int, int] | None:
     now = timezone.now()
     stale_before = now - timedelta(minutes=STALE_DELIVERY_MINUTES)
     with transaction.atomic():
-        delivery = EmailDelivery.objects.select_for_update().filter(pk=delivery_id).first()
+        delivery = cast(Any, EmailDelivery.objects.select_for_update().filter(pk=delivery_id).first())
         if delivery is None or delivery.status in {EmailDelivery.Status.SENT, EmailDelivery.Status.FAILED}:
             return None
         if delivery.status == EmailDelivery.Status.PENDING and delivery.next_attempt_at > now:

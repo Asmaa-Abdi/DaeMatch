@@ -1,18 +1,20 @@
+from typing import Any, cast
+
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework.exceptions import PermissionDenied
 
 from apps.accounts.cv_uploads import cv_attachment_response, cv_preview_response
 from apps.accounts.models import DeveloperCV, DeveloperProfile, User
 from apps.accounts.permissions import IsDeveloper, IsEmployer
+from apps.notifications.match_alerts import evaluate_high_match_alerts
 from apps.notifications.models import Notification
 from apps.notifications.services import create_application_notification
-from apps.notifications.match_alerts import evaluate_high_match_alerts
 from .models import ApplicationMessage, Job, JobApplication
 from .role_templates import ROLE_TEMPLATES
 from .serializers import ApplicationMessageSerializer, ApplicationSerializer, JobSerializer
@@ -24,25 +26,28 @@ class JobListCreateView(generics.ListCreateAPIView):
     pagination_class = None
 
     def get_queryset(self):
+        request = cast(Any, self.request)
+        query_params = request.query_params
         applications = JobApplication.objects.filter(job_id=OuterRef("pk"), applicant=self.request.user)
         queryset = Job.objects.select_related("employer").prefetch_related("required_skills").annotate(
             applicant_count=Count("applications", distinct=True), has_applied=Exists(applications)
         )
-        query = (self.request.query_params.get("search") or self.request.query_params.get("q") or "").strip()
+        query = (query_params.get("search") or query_params.get("q") or "").strip()
         if query:
             queryset = queryset.filter(
                 Q(title__icontains=query) | Q(description__icontains=query) | Q(employer__username__icontains=query) | Q(required_skills__name__icontains=query)
             ).distinct()
-        location_type = self.request.query_params.get("location_type")
+        location_type = query_params.get("location_type")
         if location_type in Job.LocationType.values:
             queryset = queryset.filter(location_type=location_type)
-        skill = self.request.query_params.get("skill")
+        skill = query_params.get("skill")
         if skill:
             queryset = queryset.filter(required_skills__name__iexact=skill)
         return queryset
 
     def create(self, request, *args, **kwargs):
-        if request.user.role != User.Role.EMPLOYER:
+        user = cast(Any, request.user)
+        if user.role != User.Role.EMPLOYER:
             raise PermissionDenied("Only employer accounts can post jobs.")
         return super().create(request, *args, **kwargs)
 
@@ -64,10 +69,11 @@ class JobDetailView(generics.RetrieveUpdateDestroyAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_object(self):
-        job = super().get_object()
+        job = cast(Any, super().get_object())
+        user = cast(Any, self.request.user)
         if self.request.method in {"PUT", "PATCH", "DELETE"}:
             is_owner = job.employer_id == self.request.user.pk
-            is_employer = self.request.user.role == User.Role.EMPLOYER
+            is_employer = user.role == User.Role.EMPLOYER
             if not is_owner or not is_employer:
                 raise PermissionDenied("You can only edit or delete job posts that you own.")
         return job
@@ -82,12 +88,13 @@ class ApplyView(APIView):
 
     @transaction.atomic
     def post(self, request, pk):
-        job = get_object_or_404(Job, pk=pk)
+        job = cast(Any, get_object_or_404(Job, pk=pk))
         application, created = JobApplication.objects.get_or_create(
             job=job,
-            applicant=request.user,
+            applicant=self.request.user,
             defaults={"cover_letter": request.data.get("cover_letter", "")},
         )
+        app_obj = cast(Any, application)
         if created:
             create_application_notification(
                 recipient=job.employer,
@@ -95,7 +102,7 @@ class ApplyView(APIView):
                 event_type=Notification.EventType.APPLICATION_RECEIVED,
             )
         return Response(
-            {"id": application.id, "job_id": job.id, "status": application.status, "applied": True},
+            {"id": app_obj.pk, "job_id": job.pk, "status": app_obj.status, "applied": True},
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
 
@@ -117,11 +124,12 @@ class ApplicationsView(generics.ListAPIView):
     pagination_class = None
 
     def get_queryset(self):
+        user = cast(Any, self.request.user)
         applicant_cv_exists = DeveloperCV.objects.filter(developer_id=OuterRef("applicant_id"))
         queryset = JobApplication.objects.select_related("job", "job__employer", "applicant").prefetch_related(
             "job__required_skills", "applicant__developer_profile__skills"
         ).annotate(applicant_has_cv=Exists(applicant_cv_exists))
-        if self.request.user.role == User.Role.DEVELOPER:
+        if user.role == User.Role.DEVELOPER:
             return queryset.filter(applicant=self.request.user)
         return queryset.filter(job__employer=self.request.user)
 
@@ -131,10 +139,13 @@ class ApplicationStatusView(APIView):
 
     @transaction.atomic
     def put(self, request, pk):
-        application = get_object_or_404(
-            JobApplication.objects.select_for_update().select_related("job", "job__employer", "applicant"),
-            pk=pk,
-            job__employer=request.user,
+        application = cast(
+            Any,
+            get_object_or_404(
+                JobApplication.objects.select_for_update().select_related("job", "job__employer", "applicant"),
+                pk=pk,
+                job__employer=self.request.user,
+            ),
         )
         status_value = request.data.get("status")
         if status_value not in JobApplication.Status.values:
@@ -161,9 +172,12 @@ class ApplicationMessagesView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get_application(self, request, pk):
-        application = get_object_or_404(
-            JobApplication.objects.select_related("job", "job__employer", "applicant"),
-            pk=pk,
+        application = cast(
+            Any,
+            get_object_or_404(
+                JobApplication.objects.select_related("job", "job__employer", "applicant"),
+                pk=pk,
+            ),
         )
         is_participant = request.user.pk in {application.applicant_id, application.job.employer_id}
         if not is_participant:
@@ -186,11 +200,15 @@ class ApplicationMessagesView(APIView):
 
 
 def get_application_cv_for_request(request, pk):
-    application = get_object_or_404(
-        JobApplication.objects.select_related("job__employer", "applicant"), pk=pk
+    application = cast(
+        Any,
+        get_object_or_404(
+            JobApplication.objects.select_related("job__employer", "applicant"), pk=pk
+        ),
     )
-    is_applicant = request.user.role == User.Role.DEVELOPER and application.applicant_id == request.user.pk
-    is_owning_employer = request.user.role == User.Role.EMPLOYER and application.job.employer_id == request.user.pk
+    user = cast(Any, request.user)
+    is_applicant = user.role == User.Role.DEVELOPER and application.applicant_id == request.user.pk
+    is_owning_employer = user.role == User.Role.EMPLOYER and application.job.employer_id == request.user.pk
     if not (is_applicant or is_owning_employer):
         raise PermissionDenied("Only this applicant or the employer who received the application can view the CV.")
     return get_object_or_404(
@@ -218,20 +236,20 @@ class EmployerDashboardView(APIView):
 
     def get(self, request):
         jobs = list(
-            Job.objects.filter(employer=request.user).select_related("employer").prefetch_related("required_skills")
+            Job.objects.filter(employer=self.request.user).select_related("employer").prefetch_related("required_skills")
             .annotate(applicant_count=Count("applications", distinct=True))
         )
-        application_count = JobApplication.objects.filter(job__employer=request.user).count()
+        application_count = JobApplication.objects.filter(job__employer=self.request.user).count()
         open_developers = DeveloperProfile.objects.filter(is_open_to_work=True).count()
         applicant_cv_exists = DeveloperCV.objects.filter(developer_id=OuterRef("applicant_id"))
         applications = list(
-            JobApplication.objects.filter(job__employer=request.user)
+            JobApplication.objects.filter(job__employer=self.request.user)
             .select_related("job", "job__employer", "applicant")
             .prefetch_related("job__required_skills", "applicant__developer_profile__skills")
             .annotate(applicant_has_cv=Exists(applicant_cv_exists))
             .order_by("-applied_at")
         )
-        applicants = ApplicationSerializer(applications, many=True).data
+        applicants = cast(list[dict[str, Any]], ApplicationSerializer(applications, many=True).data)
         applicants.sort(key=lambda item: (-item["match_score"], item["applied_at"]))
         return Response({
             "jobs_posted": len(jobs),

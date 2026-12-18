@@ -1,8 +1,9 @@
 from datetime import timedelta
+from typing import Any, cast
 
 from django.contrib.admin.models import CHANGE, DELETION, LogEntry
-from django.contrib.contenttypes.models import ContentType
 from django.contrib.auth import get_user_model
+from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import Count, Min, Q
 from django.utils import timezone
@@ -18,7 +19,8 @@ User = get_user_model()
 
 
 def _display_name(user):
-    return user.company_name or user.get_full_name() or user.username
+    user_obj = cast(Any, user)
+    return user_obj.company_name or user.get_full_name() or user.username
 
 
 def _log_admin_action(request, obj, action_flag, message):
@@ -51,19 +53,21 @@ def _trend(queryset, field, days=None):
 
 
 def _activity(limit=12):
-    entries = LogEntry.objects.select_related("user").order_by("-action_time")[:limit]
-    return [
-        {
+    entries = list(LogEntry.objects.select_related("user").order_by("-action_time")[:limit])
+    results = []
+    for entry in entries:
+        entry_obj = cast(Any, entry)
+        content_type = entry.content_type
+        results.append({
             "id": entry.pk,
-            "action": entry.get_action_flag_display(),
+            "action": entry_obj.get_action_flag_display(),
             "message": entry.change_message or entry.object_repr,
-            "object_type": entry.content_type.model,
+            "object_type": content_type.model if content_type is not None else None,
             "object_repr": entry.object_repr,
-            "admin_username": entry.user.username if entry.user_id else "system",
+            "admin_username": entry.user.username if entry_obj.user_id else "system",
             "created_at": entry.action_time,
-        }
-        for entry in entries
-    ]
+        })
+    return results
 
 
 class AdminOverviewView(APIView):
@@ -81,13 +85,14 @@ class AdminOverviewView(APIView):
         users = User.objects.all()
         jobs = Job.objects.all()
         applications = JobApplication.objects.all()
+        user_model = cast(Any, User)
         period_start = None if period_days is None else today - timedelta(days=period_days - 1)
         period_filter = {} if period_start is None else {"date_joined__date__gte": period_start, "date_joined__date__lte": today}
         return Response({
             "metrics": {
                 "total_users": users.count(),
-                "developers": users.filter(role=User.Role.DEVELOPER).count(),
-                "employers": users.filter(role=User.Role.EMPLOYER).count(),
+                "developers": users.filter(role=user_model.Role.DEVELOPER).count(),
+                "employers": users.filter(role=user_model.Role.EMPLOYER).count(),
                 "registrations_today": users.filter(date_joined__date=today).count(),
                 "registrations_this_week": users.filter(date_joined__date__gte=week_start, date_joined__date__lte=today).count(),
                 "registrations_this_month": users.filter(date_joined__date__gte=month_start, date_joined__date__lte=today).count(),
@@ -126,9 +131,10 @@ class AdminUserListView(APIView):
         search = request.query_params.get("search", "").strip()
         role = request.query_params.get("role", "").strip()
         account_status = request.query_params.get("status", "").strip()
+        user_model = cast(Any, User)
         if search:
             queryset = queryset.filter(Q(username__icontains=search) | Q(email__icontains=search) | Q(company_name__icontains=search))
-        if role in {User.Role.DEVELOPER, User.Role.EMPLOYER}:
+        if role in {user_model.Role.DEVELOPER, user_model.Role.EMPLOYER}:
             queryset = queryset.filter(role=role)
         if account_status == "active":
             queryset = queryset.filter(is_active=True)
@@ -141,26 +147,27 @@ class AdminUserListView(APIView):
             return Response({"detail": "page and page_size must be positive integers."}, status=status.HTTP_400_BAD_REQUEST)
         total = queryset.count()
         rows = list(queryset[(page - 1) * page_size:page * page_size])
+        results = []
+        for user in rows:
+            user_obj = cast(Any, user)
+            results.append({
+                "id": user.pk,
+                "username": user.username,
+                "email": user.email,
+                "display_name": _display_name(user),
+                "role": user_obj.role,
+                "location": user_obj.location,
+                "is_active": user.is_active,
+                "is_admin": bool(user.is_staff or user.is_superuser),
+                "date_joined": user.date_joined,
+                "jobs_count": user_obj.jobs_count,
+                "applications_count": user_obj.applications_count,
+            })
         return Response({
             "count": total,
             "page": page,
             "page_size": page_size,
-            "results": [
-                {
-                    "id": user.pk,
-                    "username": user.username,
-                    "email": user.email,
-                    "display_name": _display_name(user),
-                    "role": user.role,
-                    "location": user.location,
-                    "is_active": user.is_active,
-                    "is_admin": bool(user.is_staff or user.is_superuser),
-                    "date_joined": user.date_joined,
-                    "jobs_count": user.jobs_count,
-                    "applications_count": user.applications_count,
-                }
-                for user in rows
-            ],
+            "results": results,
         })
 
 
@@ -195,21 +202,22 @@ class AdminJobListView(APIView):
         search = request.query_params.get("search", "").strip()
         if search:
             queryset = queryset.filter(Q(title__icontains=search) | Q(description__icontains=search) | Q(employer__username__icontains=search) | Q(employer__company_name__icontains=search))
+        results = []
+        for job in queryset[:100]:
+            job_obj = cast(Any, job)
+            results.append({
+                "id": job.pk,
+                "title": job.title,
+                "description": job.description,
+                "employer_id": job_obj.employer_id,
+                "employer_name": _display_name(job.employer),
+                "location_type": job.location_type,
+                "created_at": job.created_at,
+                "application_count": job_obj.applicant_count,
+            })
         return Response({
             "count": queryset.count(),
-            "results": [
-                {
-                    "id": job.pk,
-                    "title": job.title,
-                    "description": job.description,
-                    "employer_id": job.employer_id,
-                    "employer_name": _display_name(job.employer),
-                    "location_type": job.location_type,
-                    "created_at": job.created_at,
-                    "application_count": job.applicant_count,
-                }
-                for job in queryset[:100]
-            ],
+            "results": results,
         })
 
 
@@ -238,20 +246,21 @@ class AdminApplicationListView(APIView):
             queryset = queryset.filter(Q(job__title__icontains=search) | Q(applicant__username__icontains=search) | Q(applicant__email__icontains=search) | Q(job__employer__company_name__icontains=search))
         if status_filter in {choice for choice, _label in JobApplication.Status.choices}:
             queryset = queryset.filter(status=status_filter)
+        results = []
+        for application in queryset[:100]:
+            app_obj = cast(Any, application)
+            results.append({
+                "id": application.pk,
+                "job_id": app_obj.job_id,
+                "job_title": application.job.title,
+                "employer_name": _display_name(application.job.employer),
+                "applicant_id": app_obj.applicant_id,
+                "applicant_username": application.applicant.username,
+                "applicant_email": application.applicant.email,
+                "status": application.status,
+                "applied_at": application.applied_at,
+            })
         return Response({
             "count": queryset.count(),
-            "results": [
-                {
-                    "id": application.pk,
-                    "job_id": application.job_id,
-                    "job_title": application.job.title,
-                    "employer_name": _display_name(application.job.employer),
-                    "applicant_id": application.applicant_id,
-                    "applicant_username": application.applicant.username,
-                    "applicant_email": application.applicant.email,
-                    "status": application.status,
-                    "applied_at": application.applied_at,
-                }
-                for application in queryset[:100]
-            ],
+            "results": results,
         })

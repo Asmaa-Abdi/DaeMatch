@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from apps.accounts.models import DeveloperProfile
 from apps.jobs.matching import required_skill_coverage_score
 from apps.jobs.models import Job, JobApplication
@@ -17,7 +19,7 @@ def evaluate_high_match_alerts(*, developer_id: int | None = None, job_id: int |
     profiles = DeveloperProfile.objects.select_related("user").prefetch_related("skills")
 
     if developer_id is not None:
-        profiles = profiles.filter(user_id=developer_id)
+        profiles = profiles.filter(user__id=developer_id)
         applied_job_ids = set(
             JobApplication.objects.filter(applicant_id=developer_id).values_list("job_id", flat=True)
         )
@@ -31,6 +33,7 @@ def evaluate_high_match_alerts(*, developer_id: int | None = None, job_id: int |
 
     created_count = 0
     for profile in profiles:
+        profile_obj = cast(Any, profile)
         developer_skills = [skill.name for skill in profile.skills.all()]
         if not developer_skills:
             continue
@@ -38,7 +41,7 @@ def evaluate_high_match_alerts(*, developer_id: int | None = None, job_id: int |
         for job in jobs:
             if developer_id is not None and job.pk in applied_job_ids:
                 continue
-            if job_id is not None and profile.user_id in applied_developer_ids:
+            if job_id is not None and profile_obj.user_id in applied_developer_ids:
                 continue
 
             required_skills = [skill.name for skill in job.required_skills.all()]

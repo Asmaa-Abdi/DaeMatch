@@ -1,25 +1,25 @@
-from django.contrib.auth import get_user_model
-from django.db.models import Q
-from rest_framework import generics, status
-from rest_framework.permissions import AllowAny, IsAuthenticated
-from rest_framework.response import Response
-from rest_framework.views import APIView
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
-from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from concurrent.futures import ThreadPoolExecutor
 import binascii
 import logging
+from typing import Any, cast
 
 from django.conf import settings
-from django.db import close_old_connections, transaction
-from django.contrib.auth import password_validation
+from django.contrib.auth import get_user_model, password_validation
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
+from django.db import close_old_connections, transaction
+from django.db.models import Q
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
-from rest_framework.throttling import AnonRateThrottle
+from rest_framework import generics, status
 from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
+from rest_framework.views import APIView
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from apps.jobs.matching import required_skill_coverage_score
 from apps.jobs.models import Job
@@ -92,7 +92,7 @@ class LoginSerializer(TokenObtainPairSerializer):
             account = User.objects.filter(email__iexact=identifier).only("username").first()
             if account:
                 attrs[self.username_field] = account.get_username()
-        data = super().validate(attrs)
+        data: dict[str, Any] = dict(super().validate(attrs))
         data["user"] = ProfileSerializer(self.user).data
         return data
 
@@ -125,7 +125,8 @@ class PasswordResetRequestView(APIView):
     def post(self, request):
         serializer = PasswordResetRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        _queue_password_reset_email(serializer.validated_data["email"])
+        validated_data = cast(dict[str, Any], serializer.validated_data)
+        _queue_password_reset_email(str(validated_data["email"]))
         return Response({"detail": self.generic_message}, status=status.HTTP_202_ACCEPTED)
 
 
@@ -137,15 +138,16 @@ class PasswordResetConfirmView(APIView):
     def post(self, request):
         serializer = PasswordResetConfirmSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        new_password = serializer.validated_data["new_password"]
+        validated_data = cast(dict[str, Any], serializer.validated_data)
+        new_password = str(validated_data["new_password"])
         with transaction.atomic():
             try:
-                uid = force_str(urlsafe_base64_decode(serializer.validated_data["uid"]))
+                uid = force_str(urlsafe_base64_decode(str(validated_data["uid"])))
                 user = User.objects.select_for_update().get(pk=uid, is_active=True)
             except (binascii.Error, TypeError, ValueError, OverflowError, User.DoesNotExist):
                 user = None
 
-            token = serializer.validated_data["token"]
+            token = str(validated_data["token"])
             if not user or not default_token_generator.check_token(user, token):
                 return Response(
                     {"detail": "This reset link is invalid or has expired. Please request a new one."},
@@ -295,14 +297,14 @@ class JobMatchesView(APIView):
             missing_skills = [name for key, name in required_names_by_key.items() if key not in developer_skill_keys]
             score = required_skill_coverage_score(developer_skills, required)
             matches.append({
-                "id": job.id,
+                "id": job.pk,
                 "title": job.title,
                 "description": job.description,
                 "employer": job.employer.company_name or job.employer.get_full_name() or job.employer.username,
                 "employer_location": job.employer.location,
                 "location_type": job.location_type,
                 "salary_range": job.salary_range,
-                "required_skills": [{"id": skill.id, "name": skill.name} for skill in unique_required_skills],
+                "required_skills": [{"id": skill.pk, "name": skill.name} for skill in unique_required_skills],
                 "matched_skills": matched_skills,
                 "missing_skills": missing_skills,
                 "developer_skill_count": len(developer_skill_keys),
@@ -331,7 +333,7 @@ class DeveloperDirectoryView(APIView):
         for profile in profiles:
             score = required_skill_coverage_score(profile.skills.values_list("name", flat=True), required) if job else 0.0
             results.append({
-                "id": profile.id,
+                "id": profile.pk,
                 "username": profile.user.username,
                 "location": profile.user.location,
                 "bio": profile.bio,
@@ -339,7 +341,7 @@ class DeveloperDirectoryView(APIView):
                 "linkedin_url": profile.linkedin_url,
                 "years_experience": profile.years_experience,
                 "is_open_to_work": profile.is_open_to_work,
-                "skills": [{"id": skill.id, "name": skill.name} for skill in profile.skills.all()],
+                "skills": [{"id": skill.pk, "name": skill.name} for skill in profile.skills.all()],
                 "match_score": score,
             })
         results.sort(key=lambda item: (-item["match_score"], item["username"].casefold()))
@@ -351,8 +353,9 @@ class PublicStatsView(APIView):
     authentication_classes = []
 
     def get(self, request):
-        developer_count = User.objects.filter(role=User.Role.DEVELOPER).count()
-        employer_count = User.objects.filter(role=User.Role.EMPLOYER).count()
+        user_model: Any = User
+        developer_count = User.objects.filter(role=user_model.Role.DEVELOPER).count()
+        employer_count = User.objects.filter(role=user_model.Role.EMPLOYER).count()
         jobs = list(Job.objects.prefetch_related("required_skills").order_by("-created_at")[:50])
         profiles = list(DeveloperProfile.objects.filter(is_open_to_work=True).prefetch_related("skills").order_by("-updated_at")[:50])
         scores = [
